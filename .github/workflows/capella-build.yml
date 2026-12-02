@@ -1,4 +1,4 @@
-name: RelationStability diagnosis only
+name: Migration lifecycle diagnosis only
 
 on:
   push:
@@ -28,16 +28,16 @@ jobs:
       - name: Download Linux product artifact
         uses: actions/download-artifact@v8
         with:
-          artifact-ids: 15587603459
-          run-id: 46848744948
+          artifact-ids: 15639006000
+          run-id: 46929355046
           github-token: ${{ github.token }}
           path: artifacts/capella-product-linux-x86_64
 
       - name: Download update-sites artifact
         uses: actions/download-artifact@v8
         with:
-          artifact-ids: 15589480248
-          run-id: 46848744948
+          artifact-ids: 15639307249
+          run-id: 46929355046
           github-token: ${{ github.token }}
           path: artifacts/capella-update-sites
 
@@ -111,7 +111,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: relation-diagnosis-${{ matrix.trial }}
+          name: migration-lifecycle-${{ matrix.trial }}
           path: |
             test-results/
             test-workspaces/**/.metadata/.log

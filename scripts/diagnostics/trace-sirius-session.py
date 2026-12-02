@@ -25,7 +25,7 @@ def replace_once(before, after):
 
 open_entry = "    @Override\n    public void open(final IProgressMonitor monitor) {"
 replace_once(open_entry, """    private void traceRelation(String phase, boolean withStack) {
-        if (id.contains("-NAV") && id.contains("-ABS")) {
+        if ((id.contains("-NAV") && id.contains("-ABS")) || id.contains("representationDescription")) {
             String message = "RELATION_TRACE " + System.nanoTime() + " " + phase + " "
                     + id + " instance=" + System.identityHashCode(this)
                     + " thread=" + Thread.currentThread().getName() + " open=" + isOpen()

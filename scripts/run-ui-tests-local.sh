@@ -224,6 +224,7 @@ echo "== Install Capella test feature =="
 if [[ -f "${REPO_ROOT}/artifacts/DAnalysisSessionImpl.java" ]]; then
   python3 "${REPO_ROOT}/scripts/diagnostics/trace-sirius-session.py" \
     "${CAPELLA_HOME}" "${REPO_ROOT}/artifacts/DAnalysisSessionImpl.java"
+  python3 "${REPO_ROOT}/scripts/diagnostics/trace-vsm-resource.py" "${CAPELLA_HOME}"
 fi
 
 echo "== Start isolated Xvnc (Jenkins parity) =="
