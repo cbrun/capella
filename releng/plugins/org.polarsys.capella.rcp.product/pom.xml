@@ -42,6 +42,9 @@
 						<goals>
 							<goal>materialize-products</goal>
 						</goals>
+						<configuration>
+							<installSources>true</installSources>
+						</configuration>
 					</execution>
 				</executions>
 				<configuration>
