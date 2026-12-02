@@ -177,6 +177,7 @@ docker run --rm -t \
   -p "127.0.0.1:${VNC_PORT}:${VNC_PORT}" \
   -e LANG="en_US.UTF-8" \
   -e JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-}" \
+  -e CAPELLA_DIAG_CONTEXT="${CAPELLA_DIAG_CONTEXT:-}" \
   -v "${REPO_ROOT}:/workspace/capella" \
   -w /workspace/capella \
   "${IMAGE_TAG}" \

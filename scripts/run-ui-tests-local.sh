@@ -225,6 +225,7 @@ if [[ -f "${REPO_ROOT}/artifacts/DAnalysisSessionImpl.java" ]]; then
   python3 "${REPO_ROOT}/scripts/diagnostics/trace-sirius-session.py" \
     "${CAPELLA_HOME}" "${REPO_ROOT}/artifacts/DAnalysisSessionImpl.java"
   python3 "${REPO_ROOT}/scripts/diagnostics/trace-vsm-resource.py" "${CAPELLA_HOME}"
+  python3 "${REPO_ROOT}/scripts/diagnostics/trace-workspace-callback.py" "${CAPELLA_HOME}"
 fi
 
 echo "== Start isolated Xvnc (Jenkins parity) =="
@@ -309,7 +310,11 @@ run_case() {
   fi
 
   set +e
-  timeout "${TIMEOUT_MIN}m" "${CAPELLA_BIN}" \
+  local launch_options="${JAVA_TOOL_OPTIONS:-}"
+  if [[ "${bucket}" == MigrationCommandLine && "${class_name}" == *MigrationTestSuite ]]; then
+    launch_options+=" -Dcapella.workspace.diagnostics=true"
+  fi
+  JAVA_TOOL_OPTIONS="${launch_options}" timeout "${TIMEOUT_MIN}m" "${CAPELLA_BIN}" \
     -nosplash \
     -consoleLog \
     -application "${app_id}" \
@@ -352,11 +357,56 @@ run_suite_set() {
   local bucket="$2"
   local plugin="$3"
   local class_name="$4"
+  if [[ "${CAPELLA_DIAG_CONTEXT:-}" == migration-only && "${bucket}" != Warmup &&
+        "${class_name}" != *MigrationTestSuite ]]; then
+    return
+  fi
   run_case "${mode}" "${bucket}" "${plugin}" "${class_name}"
 }
 
 run_suite_set ui Warmup org.polarsys.capella.test.platform.ju org.polarsys.capella.test.platform.ju.testcases.CapellaPlatformVersionNotNull
-run_suite_set ui MigrationCommandLine org.polarsys.capella.test.suites.ju org.polarsys.capella.test.migration.ju.testsuites.main.MigrationTestSuite
+if [[ "${SCOPE}" == "focused-failures" ]]; then
+  run_suite_set ui FocusedFailures org.polarsys.capella.test.platform.ju org.polarsys.capella.test.platform.ju.testcases.InvalidPreferencesInitializer
+  run_suite_set ui FocusedFailures org.polarsys.capella.test.suites.ju org.polarsys.capella.test.migration.ju.testcases.basic.SysmodelMigrationLayout
+  run_suite_set ui FocusedFailures org.polarsys.capella.test.suites.ju org.polarsys.capella.test.navigator.ju.DefaultLayout
+  run_suite_set ui FocusedFailures org.polarsys.capella.test.suites.ju org.polarsys.capella.test.navigator.ju.CreateElement
+  run_suite_set ui FocusedFailures org.polarsys.capella.test.suites.ju org.polarsys.capella.test.transition.ju.testcases.options.IncrementalModeTest
+  run_suite_set ui FocusedFailures org.polarsys.capella.test.suites.ju org.polarsys.capella.test.migration.ju.testsuites.main.MigrationTestSuite
+  run_suite_set ui FocusedFailures org.polarsys.capella.test.suites.ju org.polarsys.capella.test.navigator.ju.testsuites.main.NavigatorTestSuite
+  run_suite_set ui FocusedFailures org.polarsys.capella.test.suites.ju org.polarsys.capella.test.transition.ju.testsuites.main.TransitionTestSuite
+else
+  run_suite_set ui ModelQueriesValidation org.polarsys.capella.test.suites.ju org.polarsys.capella.test.business.queries.ju.testSuites.main.BusinessQueryTestSuite
+  run_suite_set ui ModelQueriesValidation org.polarsys.capella.test.suites.ju org.polarsys.capella.test.semantic.queries.ju.testsuites.SemanticQueriesTestSuite
+  run_suite_set ui ModelQueriesValidation org.polarsys.capella.test.suites.ju org.polarsys.capella.test.validation.rules.ju.testsuites.main.ValidationRulesTestSuite
+  run_suite_set ui LibRecTransition org.polarsys.capella.test.suites.ju org.polarsys.capella.test.libraries.ju.testsuites.main.LibrariesTestSuite
+  run_suite_set ui LibRecTransition org.polarsys.capella.test.library.ui.ju org.polarsys.capella.test.libraries.ui.ju.testsuites.main.LibrariesUITestSuite
+  run_suite_set ui LibRecTransition org.polarsys.capella.test.suites.ju org.polarsys.capella.test.recrpl.ju.testsuites.main.RecRplTestSuite
+  run_suite_set ui LibRecTransition org.polarsys.capella.test.suites.ju org.polarsys.capella.test.transition.ju.testsuites.main.TransitionTestSuite
+  run_suite_set ui LibRecTransition org.polarsys.capella.test.suites.ju org.polarsys.capella.test.re.updateconnections.ju.UpdateConnectionsTestSuite
+  run_suite_set ui DiagramTools1 org.polarsys.capella.test.suites.ju org.polarsys.capella.test.diagram.tools.ju.testsuites.main.DiagramToolsStep1TestSuite
+  run_suite_set ui DiagramTools2 org.polarsys.capella.test.suites.ju org.polarsys.capella.test.diagram.tools.ju.testsuites.main.DiagramToolsStep2TestSuite
+  run_suite_set ui DiagramMiscFilters org.polarsys.capella.test.suites.ju org.polarsys.capella.test.diagram.misc.ju.testsuites.DiagramMiscTestSuite
+  run_suite_set ui DiagramMiscFilters org.polarsys.capella.test.suites.ju org.polarsys.capella.test.diagram.filters.ju.testsuites.DiagramFiltersTestSuite
+  run_suite_set ui DiagramMiscFilters org.polarsys.capella.test.suites.ju org.polarsys.capella.test.table.ju.testsuite.TableTestSuite
+  run_suite_set ui Fragmentation org.polarsys.capella.test.suites.ju org.polarsys.capella.test.fragmentation.ju.testsuites.FragmentationTestSuite
+  run_suite_set ui Odesign org.polarsys.capella.test.suites.ju org.polarsys.capella.test.odesign.ju.maintestsuite.ODesignTestSuite
+  run_suite_set ui Views org.polarsys.capella.test.suites.ju org.polarsys.capella.test.model.ju.testsuites.main.ModelTestSuite
+  run_suite_set ui Views org.polarsys.capella.test.suites.ju org.polarsys.capella.test.massactions.ju.testsuites.MassActionsTestSuite
+  run_suite_set ui Views org.polarsys.capella.test.suites.ju org.polarsys.capella.test.platform.ju.testsuites.PlatformTestSuite
+  run_suite_set ui Views org.polarsys.capella.test.suites.ju org.polarsys.capella.test.richtext.ju.testsuites.RichtextTestSuite
+  run_suite_set ui Views org.polarsys.capella.test.suites.ju org.polarsys.capella.test.fastlinker.ju.testsuites.FastLinkerTestsSuite
+  run_suite_set ui Views org.polarsys.capella.test.suites.ju org.polarsys.capella.test.explorer.activity.ju.testsuites.ActivityExplorerTestsSuite
+  run_suite_set ui Views org.polarsys.capella.test.suites.ju org.polarsys.capella.test.progressmonitoring.ju.testsuites.SetProgressTestSuite
+  run_suite_set ui Views org.polarsys.capella.test.suites.ju org.polarsys.capella.test.navigator.ju.testsuites.main.NavigatorUITestSuite
+  run_suite_set ui Views org.polarsys.capella.test.suites.ju org.polarsys.capella.test.semantic.ui.ju.testsuites.SemanticUITestSuite
+  run_suite_set ui MigrationCommandLine org.polarsys.capella.test.suites.ju org.polarsys.capella.test.migration.ju.testsuites.main.MigrationTestSuite
+  run_suite_set ui MigrationCommandLine org.polarsys.capella.test.suites.ju org.polarsys.capella.test.diagram.layout.ju.testsuites.LayoutTestSuite
+  run_suite_set ui MigrationCommandLine org.polarsys.capella.test.suites.ju org.polarsys.capella.test.commandline.ju.testsuites.CommandLineTestSuite
+  run_suite_set ui Benchmark org.polarsys.capella.test.suites.ju org.polarsys.capella.test.benchmarks.ju.suites.AllBenchmarksTestSuite
+  run_suite_set ui Detach org.polarsys.capella.test.suites.ju org.polarsys.capella.test.model.ju.testsuites.partial.DetachTestSuite
+  run_suite_set ui Documentation org.polarsys.capella.test.doc.ju org.polarsys.capella.test.doc.ju.testsuites.DocTestSuite
+  run_suite_set ui NotUINavigator org.polarsys.capella.test.suites.ju org.polarsys.capella.test.navigator.ju.testsuites.main.NavigatorTestSuite
+fi
 
 total=$(( ${#PASSED[@]} + ${#FAILED[@]} + ${#TIMED_OUT[@]} ))
 

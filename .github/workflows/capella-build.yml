@@ -1,4 +1,4 @@
-name: Migration lifecycle diagnosis only
+name: Workspace callback diagnosis only
 
 on:
   push:
@@ -12,11 +12,11 @@ permissions:
 jobs:
   migration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        trial: [control, observed-1, observed-2]
+        trial: [migration-only, full-sequence]
     env:
       LANG: en_US.UTF-8
     steps:
@@ -82,7 +82,6 @@ jobs:
           docker build -t capella-ui-tests-ubuntu2404:ci -f scripts/docker/ubuntu2404-ui-tests.Dockerfile .
 
       - name: Fetch pinned Sirius source for the temporary probe
-        if: matrix.trial != 'control'
         shell: bash
         run: |
           set -euo pipefail
@@ -94,6 +93,7 @@ jobs:
         shell: bash
         env:
           TEST_SCOPE: full
+          CAPELLA_DIAG_CONTEXT: ${{ matrix.trial }}
           # External servers can throttle shared runners; keep bundled help checks mandatory.
           JAVA_TOOL_OPTIONS: -Dcapella.tests.docs.localLinksOnly=true
         run: |
@@ -111,7 +111,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: migration-lifecycle-${{ matrix.trial }}
+          name: workspace-callback-${{ matrix.trial }}
           path: |
             test-results/
             test-workspaces/**/.metadata/.log

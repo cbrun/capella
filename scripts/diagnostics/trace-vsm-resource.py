@@ -46,7 +46,7 @@ patch_bundle(
     "org.eclipse.emf.ecore", "2.40.0.v20250803-1633",
     "org/eclipse/emf/ecore/resource/impl/ResourceImpl.java",
     "    this.resourceSet = resourceSet;\n",
-    """    if (oldResourceSet != null && resourceSet != oldResourceSet && getURI() != null
+    """    if (Boolean.getBoolean("capella.workspace.diagnostics") && oldResourceSet != null && resourceSet != oldResourceSet && getURI() != null
         && "odesign".equals(getURI().fileExtension())) {
       new Throwable("VSM_TRACE " + System.nanoTime() + " RESOURCE_MOVED resource="
           + System.identityHashCode(this) + " uri=" + getURI() + " oldSet="
@@ -60,7 +60,7 @@ patch_bundle(
     "org.eclipse.sirius", "7.5.1.202610291511",
     "org/eclipse/sirius/business/internal/session/danalysis/SessionResourcesTracker.java",
     "                        ModelUtils.resolveAll(vsmResource, true);\n",
-    """                        if (session.getID().contains("representationDescription") || vsmResource.getResourceSet() == null) {
+    """                        if (Boolean.getBoolean("capella.workspace.diagnostics") && (session.getID().contains("representationDescription") || vsmResource.getResourceSet() == null)) {
                             System.err.println("VSM_TRACE " + System.nanoTime() + " RESOLVE resource="
                                     + System.identityHashCode(vsmResource) + " uri=" + vsmResource.getURI()
                                     + " set=" + System.identityHashCode(vsmResource.getResourceSet())
