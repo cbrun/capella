@@ -323,17 +323,16 @@ jobs:
           fi
 
           TEST_SITE_REPO="$(find artifacts/capella-update-sites -type d -path '*/org.polarsys.capella.test.site/target/repository' | head -n 1)"
-          if [ -z "$TEST_SITE_REPO" ]; then
-            TEST_SITE_REPO="$(find artifacts/capella-update-sites -type d -path '*/org.polarsys.capella.rcp.site/target/repository' | head -n 1)"
-          fi
-          if [ -z "$TEST_SITE_REPO" ]; then
-            echo "Unable to locate test update-site repository in artifacts/capella-update-sites"
+          RCP_SITE_REPO="$(find artifacts/capella-update-sites -type d -path '*/org.polarsys.capella.rcp.site/target/repository' | head -n 1)"
+          if [[ -z "$TEST_SITE_REPO" || -z "$RCP_SITE_REPO" ]]; then
+            echo "Both the test and RCP update sites are required in artifacts/capella-update-sites"
             find artifacts/capella-update-sites -maxdepth 5 -type d | sed -n '1,200p'
             exit 1
           fi
 
           echo "product_tar=$PRODUCT_TAR" >> "$GITHUB_OUTPUT"
           echo "test_site_repo=$TEST_SITE_REPO" >> "$GITHUB_OUTPUT"
+          echo "rcp_site_repo=$RCP_SITE_REPO" >> "$GITHUB_OUTPUT"
 
       - name: Validate Linux product archive integrity
         shell: bash
@@ -362,6 +361,7 @@ jobs:
             --scope "${TEST_SCOPE}" \
             --product-tar "${{ steps.paths.outputs.product_tar }}" \
             --test-site-repo "${{ steps.paths.outputs.test_site_repo }}" \
+            --rcp-site-repo "${{ steps.paths.outputs.rcp_site_repo }}" \
             --timeout-min 60
 
       - name: Flatten nested JUnit XML for report
