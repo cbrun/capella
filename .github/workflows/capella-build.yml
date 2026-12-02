@@ -66,7 +66,10 @@ jobs:
           archive="apache-maven-${MAVEN_VERSION}-bin.tar.gz"
           curl --fail --silent --show-error --location --retry 3 \
             "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}/${archive}" \
-            --output "${RUNNER_TEMP}/${archive}"
+            --output "${RUNNER_TEMP}/${archive}" ||
+            curl --fail --silent --show-error --location --retry 3 \
+              "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/${archive}" \
+              --output "${RUNNER_TEMP}/${archive}"
           printf '%s  %s\n' "$MAVEN_SHA512" "${RUNNER_TEMP}/${archive}" | sha512sum --check
           tar -xzf "${RUNNER_TEMP}/${archive}" -C "$RUNNER_TEMP"
           echo "${RUNNER_TEMP}/apache-maven-${MAVEN_VERSION}/bin" >> "$GITHUB_PATH"
@@ -353,6 +356,8 @@ jobs:
         shell: bash
         env:
           TEST_SCOPE: ${{ github.event_name == 'workflow_dispatch' && inputs.test_scope || 'full' }}
+          # External servers can throttle shared runners; keep bundled help checks mandatory.
+          JAVA_TOOL_OPTIONS: -Dcapella.tests.docs.localLinksOnly=true
         run: |
           set -euo pipefail
           scripts/run-ui-tests-ubuntu2404.sh \
@@ -404,6 +409,7 @@ jobs:
           in_case_count = 0
           out_case_count = 0
           out_suite_count = 0
+          empty_reports = []
 
           for src in xml_files:
             root = ET.parse(src).getroot()
@@ -414,7 +420,10 @@ jobs:
             else:
               raise SystemExit(f"{src}: unsupported root tag <{root.tag}>")
 
-            in_case_count += len(all_cases(root))
+            cases_in_report = all_cases(root)
+            if not cases_in_report:
+              empty_reports.append(src.as_posix())
+            in_case_count += len(cases_in_report)
             out_root = ET.Element("testsuites")
             for suite in roots:
               for original, cases in flatten_suite(suite):
@@ -436,6 +445,9 @@ jobs:
             out_tree = ET.ElementTree(out_root)
             ET.indent(out_tree, space="  ")
             out_tree.write(out_path, encoding="utf-8", xml_declaration=True)
+
+          if empty_reports:
+            raise SystemExit("JUnit reports with no test cases: " + ", ".join(empty_reports))
 
           if in_case_count != out_case_count:
             raise SystemExit(
