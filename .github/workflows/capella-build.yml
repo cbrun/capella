@@ -353,6 +353,8 @@ jobs:
         shell: bash
         env:
           TEST_SCOPE: ${{ github.event_name == 'workflow_dispatch' && inputs.test_scope || 'full' }}
+          # External servers can throttle shared runners; keep bundled help checks mandatory.
+          JAVA_TOOL_OPTIONS: -Dcapella.tests.docs.localLinksOnly=true
         run: |
           set -euo pipefail
           scripts/run-ui-tests-ubuntu2404.sh \
