@@ -11,6 +11,7 @@ SCOPE="full"
 TIMEOUT_MIN=60
 PRODUCT_TAR=""
 TEST_SITE_REPO=""
+RCP_SITE_REPO=""
 RUNTIME_DIR="${CAPELLA_UI_TEST_RUNTIME_DIR:-${REPO_ROOT}/runtime/ui-tests-local}"
 RESULT_DIR="${CAPELLA_UI_TEST_RESULT_DIR:-${REPO_ROOT}/test-results/ui-tests-local}"
 WORK_BASE="${CAPELLA_UI_TEST_WORK_BASE:-${REPO_ROOT}/test-workspaces/ui-tests-local}"
@@ -31,6 +32,7 @@ Options:
   --timeout-min <N>       Per-suite timeout in minutes (default: 60)
   --product-tar <path>    Override Linux product tarball path
   --test-site-repo <path> Override test update-site repository path
+  --rcp-site-repo <path>  Add the RCP update site for optional bundles
   -h, --help              Show this help
 
 Expected build outputs (default resolution):
@@ -108,6 +110,10 @@ while [[ $# -gt 0 ]]; do
       TEST_SITE_REPO="$2"
       shift 2
       ;;
+    --rcp-site-repo)
+      RCP_SITE_REPO="$2"
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -144,6 +150,10 @@ fi
 
 if [[ -z "${TEST_SITE_REPO}" ]]; then
   TEST_SITE_REPO="releng/plugins/org.polarsys.capella.test.site/target/repository"
+  default_rcp_repo="releng/plugins/org.polarsys.capella.rcp.site/target/repository"
+  if [[ -z "${RCP_SITE_REPO}" && -d "${default_rcp_repo}" ]]; then
+    RCP_SITE_REPO="${default_rcp_repo}"
+  fi
 fi
 
 [[ -f "${PRODUCT_TAR}" ]] || {
@@ -163,12 +173,22 @@ fi
   exit 2
 }
 
+# Match Jenkins: test features can depend on bundles from the RCP site.
+P2_REPOSITORIES="file:$(realpath -- "${TEST_SITE_REPO}")"
+if [[ -n "${RCP_SITE_REPO}" ]]; then
+  [[ -d "${RCP_SITE_REPO}" ]] || {
+    echo "RCP update-site repository not found: ${RCP_SITE_REPO}"
+    exit 2
+  }
+  P2_REPOSITORIES+=",file:$(realpath -- "${RCP_SITE_REPO}")"
+fi
+
 snapshot_samples_state
 
 echo "== Environment =="
 echo "Repo root: ${REPO_ROOT}"
 echo "Product tar: ${PRODUCT_TAR}"
-echo "Test repo  : ${TEST_SITE_REPO}"
+echo "p2 repos   : ${P2_REPOSITORIES}"
 echo "Display    : :${DISPLAY_NUM} (isolated from your desktop)"
 echo "Scope      : ${SCOPE}"
 echo "Timeout    : ${TIMEOUT_MIN} minutes per suite"
@@ -194,7 +214,7 @@ echo "== Install Capella test feature =="
   -nosplash \
   -consoleLog \
   -application org.eclipse.equinox.p2.director \
-  -repository "file:${REPO_ROOT}/${TEST_SITE_REPO}" \
+  -repository "${P2_REPOSITORIES}" \
   -installIU org.polarsys.capella.test.feature.feature.group \
   -destination "${CAPELLA_HOME}" \
   -bundlepool "${CAPELLA_HOME}" \
