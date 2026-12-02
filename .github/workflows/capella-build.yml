@@ -7,6 +7,11 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      publish_release:
+        description: "Publish or update the rolling prerelease for this branch"
+        required: false
+        default: false
+        type: boolean
       test_scope:
         description: "Scope selector for UI validation"
         required: false
@@ -17,8 +22,7 @@ on:
           - full
 
 permissions:
-  contents: write
-  checks: write
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
@@ -26,7 +30,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 480
+    timeout-minutes: 360
     defaults:
       run:
         working-directory: .
@@ -39,6 +43,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Java 17 and 21 with Maven toolchains
         uses: actions/setup-java@v5
@@ -112,13 +118,13 @@ jobs:
       - name: Generate target platform (.target from .targetplatform)
         run: mvn -B -V clean verify -f releng/plugins/org.polarsys.capella.targets/pom.xml
 
-      - name: Download and install Temurin JREs for Java 17 product packaging
+      - name: Download and install Temurin JREs for Java 21 product packaging
         shell: bash
         run: |
           chmod +x scripts/prepare-product-jres.sh
-          scripts/prepare-product-jres.sh --java-major 17 --clean
+          scripts/prepare-product-jres.sh --java-major 21 --clean
 
-      - name: Build and package (Tycho full reactor on Java 21, Java 17 product)
+      - name: Build and package (Tycho full reactor on Java 21, Java 21 product)
         run: mvn -B -V verify -Pfull
 
       - name: Verify packaged archives exist
@@ -142,7 +148,7 @@ jobs:
           check_pattern "$base/capella-*macosx*.tar.gz"
           check_pattern "$base/capella-*win32*.zip"
 
-      - name: Verify packaged Linux product runtime is Java 17
+      - name: Verify packaged Linux product runtime is Java 21
         shell: bash
         run: |
           set -euo pipefail
@@ -153,7 +159,7 @@ jobs:
           mkdir -p runtime-check
           tar -xzf "$product_tar" -C runtime-check
           runtime-check/capella/jre/bin/java -version 2>&1 | tee runtime-check/product-java-version.txt
-          runtime-check/capella/jre/bin/java -version 2>&1 | grep -q 'version "17\.'
+          grep -q 'version "21\.' runtime-check/product-java-version.txt
 
       - name: Upload Linux x86_64 packaged product
         uses: actions/upload-artifact@v6
@@ -200,7 +206,9 @@ jobs:
 
   publish-assets:
     needs: build
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref_type == 'branch'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -265,14 +273,19 @@ jobs:
 
   ui-tests:
     needs: build
+    permissions:
+      contents: read
+      checks: write
     runs-on: ubuntu-latest
-    timeout-minutes: 720
+    timeout-minutes: 360
     env:
       LANG: en_US.UTF-8
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Download Linux product artifact
         uses: actions/download-artifact@v8
@@ -426,7 +439,7 @@ jobs:
           PY
 
       - name: Publish UI test report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: dorny/test-reporter@v3
         with:
           name: Capella UI tests
