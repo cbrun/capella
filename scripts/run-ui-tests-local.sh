@@ -364,7 +364,7 @@ else
   run_suite_set ui ModelQueriesValidation org.polarsys.capella.test.suites.ju org.polarsys.capella.test.semantic.queries.ju.testsuites.SemanticQueriesTestSuite
   run_suite_set ui ModelQueriesValidation org.polarsys.capella.test.suites.ju org.polarsys.capella.test.validation.rules.ju.testsuites.main.ValidationRulesTestSuite
   run_suite_set ui LibRecTransition org.polarsys.capella.test.suites.ju org.polarsys.capella.test.libraries.ju.testsuites.main.LibrariesTestSuite
-  run_suite_set ui LibRecTransition org.polarsys.capella.test.suites.ju org.polarsys.capella.test.libraries.ui.ju.testsuites.main.LibrariesUITestSuite
+  run_suite_set ui LibRecTransition org.polarsys.capella.test.library.ui.ju org.polarsys.capella.test.libraries.ui.ju.testsuites.main.LibrariesUITestSuite
   run_suite_set ui LibRecTransition org.polarsys.capella.test.suites.ju org.polarsys.capella.test.recrpl.ju.testsuites.main.RecRplTestSuite
   run_suite_set ui LibRecTransition org.polarsys.capella.test.suites.ju org.polarsys.capella.test.transition.ju.testsuites.main.TransitionTestSuite
   run_suite_set ui LibRecTransition org.polarsys.capella.test.suites.ju org.polarsys.capella.test.re.updateconnections.ju.UpdateConnectionsTestSuite
