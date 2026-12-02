@@ -54,6 +54,23 @@ jobs:
           mvn-toolchain-vendor: temurin
           cache: maven
 
+      # Tycho 5.0.4 injects nested JAR paths that Maven 3.10 rejects.
+      # https://github.com/eclipse-tycho/tycho/issues/6399
+      - name: Install pinned Maven 3.9
+        shell: bash
+        env:
+          MAVEN_VERSION: '3.9.16'
+          MAVEN_SHA512: '831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6'
+        run: |
+          set -euo pipefail
+          archive="apache-maven-${MAVEN_VERSION}-bin.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}/${archive}" \
+            --output "${RUNNER_TEMP}/${archive}"
+          printf '%s  %s\n' "$MAVEN_SHA512" "${RUNNER_TEMP}/${archive}" | sha512sum --check
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "$RUNNER_TEMP"
+          echo "${RUNNER_TEMP}/apache-maven-${MAVEN_VERSION}/bin" >> "$GITHUB_PATH"
+
       - name: Show toolchain versions
         run: |
           java -version
