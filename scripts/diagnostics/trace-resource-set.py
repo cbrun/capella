@@ -81,3 +81,95 @@ text=modify(text,anchor,anchor+'''
                             + Thread.currentThread().getName()).printStackTrace(System.err);
                 }''')
 patch(source,text,'org.eclipse.sirius.common')
+
+# Compare the current navigator with a narrowly guarded variant. The helper
+# below controls the observer's timing, not the contents of any ResourceSet.
+import os
+mode = os.environ.get('CAPELLA_AB_MODE', 'baseline')
+if mode not in ('baseline', 'open-guard'):
+    raise ValueError(f'Unexpected CAPELLA_AB_MODE: {mode}')
+if mode == 'open-guard':
+    source = next(base.rglob('CapellaNavigatorLabelProvider.java'))
+    text = modify(source.read_text(),
+        'if ((session != null) && (session.getStatus() == SessionStatus.DIRTY)) {',
+        'if (session != null && session.isOpen() && session.getStatus() == SessionStatus.DIRTY) {')
+    patch(source, text, 'org.polarsys.capella.core.platform.sirius.ui.navigator')
+
+source = next(base.rglob('MigrationHelper.java'))
+text = source.read_text()
+text = modify(text, '''    MigrationHelpers.getInstance().trigger(project, PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+        false, true, false, MigrationConstants.DEFAULT_KIND_ORDER);''', '''    var listener = new OpeningStatusProbe(project);
+    var sessions = org.eclipse.sirius.business.api.session.SessionManager.INSTANCE;
+    boolean trace = project.getName().equals("com2ass-NAVnone_b2a_first-ABSnone");
+    if (trace) {
+      sessions.addSessionsListener(listener);
+    }
+    try {
+      MigrationHelpers.getInstance().trigger(project, PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+          false, true, false, MigrationConstants.DEFAULT_KIND_ORDER);
+    } finally {
+      if (trace) {
+        sessions.removeSessionsListener(listener);
+      }
+    }''')
+text = modify(text, '  private MigrationHelper() {', '''  private static final class OpeningStatusProbe
+      extends org.eclipse.sirius.business.api.session.SessionManagerListener.Stub {
+    private final IProject project;
+    private final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+
+    OpeningStatusProbe(IProject project) {
+      this.project = project;
+    }
+
+    @Override
+    public void notifyAddSession(org.eclipse.sirius.business.api.session.Session session) {
+      var uri = session.getSessionResource().getURI();
+      if (!uri.isPlatformResource() || !uri.toPlatformString(true).startsWith(project.getFullPath() + "/")) {
+        return;
+      }
+
+      var display = PlatformUI.getWorkbench().getDisplay();
+      if (org.eclipse.swt.widgets.Display.getCurrent() == display) {
+        System.err.println("CAPELLA_OPENING_AB ERROR callback already on SWT main");
+        return;
+      }
+      var finished = new java.util.concurrent.CountDownLatch(1);
+      display.asyncExec(() -> {
+        try {
+          var file = project.getFile(uri.lastSegment());
+          var type = org.eclipse.core.runtime.Platform
+              .getBundle("org.polarsys.capella.core.platform.sirius.ui.navigator")
+              .loadClass("org.polarsys.capella.core.platform.sirius.ui.navigator.viewer.CapellaNavigatorLabelProvider");
+          var provider = (org.eclipse.jface.viewers.ILabelProvider) type.getConstructor().newInstance();
+          var set = session.getTransactionalEditingDomain().getResourceSet();
+          boolean open = session.isOpen();
+          long before = set.getResources().stream().filter(resource -> "capella".equals(resource.getURI().fileExtension())).count();
+          try {
+            provider.getText(file);
+          } finally {
+            provider.dispose();
+          }
+          long after = set.getResources().stream().filter(resource -> "capella".equals(resource.getURI().fileExtension())).count();
+          System.err.println("CAPELLA_OPENING_AB result case=" + calls.incrementAndGet()
+              + " open=" + open + " before=" + before + " after=" + after
+              + " set=" + System.identityHashCode(set));
+        } catch (Exception e) {
+          e.printStackTrace(System.err);
+          System.err.println("CAPELLA_OPENING_AB ERROR navigator probe failed");
+        } finally {
+          finished.countDown();
+        }
+      });
+      try {
+        if (!finished.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+          System.err.println("CAPELLA_OPENING_AB ERROR SWT callback timed out");
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        System.err.println("CAPELLA_OPENING_AB ERROR interrupted");
+      }
+    }
+  }
+
+  private MigrationHelper() {''')
+patch(source, text, 'org.polarsys.capella.test.migration.ju')
