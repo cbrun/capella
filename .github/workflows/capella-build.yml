@@ -1,4 +1,4 @@
-name: Navigator opening-phase A/B (diagnosis only)
+name: Trace persisted and rendered migration bendpoints
 
 on:
   push:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        trial: [baseline, open-guard]
+        trial: [migration-only, full-sequence]
     env:
       LANG: en_US.UTF-8
     steps:
@@ -94,8 +94,7 @@ jobs:
         shell: bash
         env:
           TEST_SCOPE: full
-          CAPELLA_DIAG_CONTEXT: migration-only
-          CAPELLA_AB_MODE: ${{ matrix.trial }}
+          CAPELLA_DIAG_CONTEXT: ${{ matrix.trial }}
           # External servers can throttle shared runners; keep bundled help checks mandatory.
           JAVA_TOOL_OPTIONS: -Dcapella.tests.docs.localLinksOnly=true
         run: |
@@ -109,34 +108,38 @@ jobs:
             --rcp-site-repo "${{ steps.paths.outputs.rcp_site_repo }}" \
             --timeout-min 60
 
-      - name: Verify the controlled opening-phase observations
+      - name: Verify raw testcase coverage and results
         env:
-          CAPELLA_AB_MODE: ${{ matrix.trial }}
+          CAPELLA_DIAG_CONTEXT: ${{ matrix.trial }}
         run: |
-          python - <<'PY_AB'
+          python - <<'PY_GEOMETRY'
           import os
-          import re
+          import xml.etree.ElementTree as ET
           from pathlib import Path
-
-          (log,) = Path("test-results").rglob("*MigrationTestSuite.log")
-          contents = log.read_text(errors="replace")
-          assert "CAPELLA_OPENING_AB ERROR" not in contents, "The probe did not complete"
-          rows = re.findall(r"CAPELLA_OPENING_AB result case=(\d+) open=(\w+) before=(\d+) after=(\d+) set=(\d+)", contents)
-          print(rows)
-          assert len(rows) == 3 and all(row[1] == "false" for row in rows), "Expected all three migration sessions before OPENED"
-          assert len({row[4] for row in rows}) == 3, "Expected three distinct ResourceSets"
-          delta = [int(row[3]) - int(row[2]) for row in rows]
-          if os.environ["CAPELLA_AB_MODE"] == "baseline":
-              assert any(n > 0 for n in delta), "The baseline did not exhibit the expected load"
-          else:
-              assert all(n == 0 for n in delta), "The guard did not eliminate the load"
-          PY_AB
+          totals = {"cases": 0, "failure": 0, "error": 0, "skipped": 0}
+          paths = sorted(Path("test-results/ui-tests-local").glob("*.xml"))
+          names = []
+          for path in paths:
+              cases = list(ET.parse(path).getroot().iter("testcase"))
+              assert cases, f"Empty test report: {path}"
+              totals["cases"] += len(cases)
+              for case in cases:
+                  for result in ("failure", "error", "skipped"):
+                      if case.find(result) is not None:
+                          totals[result] += 1
+                          names.append((case.get("classname"), case.get("name"), result))
+          part = os.environ["CAPELLA_DIAG_CONTEXT"]
+          expected = (32, 5143) if part == "full-sequence" else (2, 77)
+          print(part, len(paths), totals, names)
+          assert (len(paths), totals["cases"]) == expected, "Wrong raw test coverage"
+          assert not names, "At least one raw test did not pass"
+          PY_GEOMETRY
 
       - name: Upload raw test and lifecycle diagnostics
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: navigator-opening-ab-${{ matrix.trial }}
+          name: relation-geometry-${{ matrix.trial }}
           path: |
             test-results/
             test-workspaces/**/.metadata/.log

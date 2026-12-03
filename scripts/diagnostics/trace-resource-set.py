@@ -82,94 +82,52 @@ text=modify(text,anchor,anchor+'''
                 }''')
 patch(source,text,'org.eclipse.sirius.common')
 
-# Compare the current navigator with a narrowly guarded variant. The helper
-# below controls the observer's timing, not the contents of any ResourceSet.
-import os
-mode = os.environ.get('CAPELLA_AB_MODE', 'baseline')
-if mode not in ('baseline', 'open-guard'):
-    raise ValueError(f'Unexpected CAPELLA_AB_MODE: {mode}')
-if mode == 'open-guard':
-    source = next(base.rglob('CapellaNavigatorLabelProvider.java'))
-    text = modify(source.read_text(),
-        'if ((session != null) && (session.getStatus() == SessionStatus.DIRTY)) {',
-        'if (session != null && session.isOpen() && session.getStatus() == SessionStatus.DIRTY) {')
-    patch(source, text, 'org.polarsys.capella.core.platform.sirius.ui.navigator')
-
-source = next(base.rglob('MigrationHelper.java'))
+source = next(base.rglob('RelationStability.java'))
 text = source.read_text()
-text = modify(text, '''    MigrationHelpers.getInstance().trigger(project, PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-        false, true, false, MigrationConstants.DEFAULT_KIND_ORDER);''', '''    var listener = new OpeningStatusProbe(project);
-    var sessions = org.eclipse.sirius.business.api.session.SessionManager.INSTANCE;
-    boolean trace = project.getName().equals("com2ass-NAVnone_b2a_first-ABSnone");
-    if (trace) {
-      sessions.addSessionsListener(listener);
+text = modify(text, '    MigrationHelper.migrateProject(project);', '''    boolean traceGeometry = java.util.Set.of(
+        "ass2ass-NAVb2a-ABSboth",
+        "ass2ass-NAVnone_a2b_first-ABSa2b",
+        "com2ass-NAVnone_b2a_first-ABSnone").contains(project.getName());
+    if (traceGeometry) {
+      tracePersistedGeometry("before-migration");
     }
-    try {
-      MigrationHelpers.getInstance().trigger(project, PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-          false, true, false, MigrationConstants.DEFAULT_KIND_ORDER);
-    } finally {
-      if (trace) {
-        sessions.removeSessionsListener(listener);
-      }
+    MigrationHelper.migrateProject(project);
+    if (traceGeometry) {
+      tracePersistedGeometry("after-migration-before-open");
     }''')
-text = modify(text, '  private MigrationHelper() {', '''  private static final class OpeningStatusProbe
-      extends org.eclipse.sirius.business.api.session.SessionManagerListener.Stub {
-    private final IProject project;
-    private final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
-
-    OpeningStatusProbe(IProject project) {
-      this.project = project;
+text = modify(text, '    assertAssociationModel(uiState);', '''    if (traceGeometry) {
+      tracePersistedGeometry("after-open");
+      var part = DiagramServices.getDiagramServices().getEditPart(uiState.association());
+      if (part != null && part.getModel() instanceof org.eclipse.gmf.runtime.notation.Edge edge) {
+        var bendpoints = edge.getBendpoints();
+        var serialized = bendpoints instanceof org.eclipse.gmf.runtime.notation.RelativeBendpoints relative
+            ? relative.getPoints() : bendpoints;
+        System.err.println("CAPELLA_GEOMETRY " + project.getName() + " memory " + serialized
+            + " figure " + uiState.bendPoints());
+      } else {
+        System.err.println("CAPELLA_GEOMETRY " + project.getName() + " no GMF edge");
+      }
     }
-
-    @Override
-    public void notifyAddSession(org.eclipse.sirius.business.api.session.Session session) {
-      var uri = session.getSessionResource().getURI();
-      if (!uri.isPlatformResource() || !uri.toPlatformString(true).startsWith(project.getFullPath() + "/")) {
-        return;
+    assertAssociationModel(uiState);''')
+text = modify(text, '  @Test\n  @Override\n  public void test() throws Exception {', '''  private void tracePersistedGeometry(String phase) {
+    var file = project.getFile("RelationStabilityCDB.aird");
+    try {
+      // The fixture is a known local AIRD with one notation edge. Read only the
+      // serialized points, without opening a second EMF Resource or a session.
+      String aird = java.nio.file.Files.readString(file.getLocation().toFile().toPath());
+      var pattern = java.util.regex.Pattern.compile("<bendpoints\\\\b[^>]*?\\\\bpoints=\\\\x22([^\\\\x22]*)\\\\x22");
+      var matches = pattern.matcher(aird);
+      if (matches.find()) {
+        System.err.println("CAPELLA_GEOMETRY " + project.getName() + " disk " + phase + " " + matches.group(1));
+      } else {
+        System.err.println("CAPELLA_GEOMETRY " + project.getName() + " disk " + phase + " no serialized bendpoints");
       }
-
-      var display = PlatformUI.getWorkbench().getDisplay();
-      if (org.eclipse.swt.widgets.Display.getCurrent() == display) {
-        System.err.println("CAPELLA_OPENING_AB ERROR callback already on SWT main");
-        return;
-      }
-      var finished = new java.util.concurrent.CountDownLatch(1);
-      display.asyncExec(() -> {
-        try {
-          var file = project.getFile(uri.lastSegment());
-          var type = org.eclipse.core.runtime.Platform
-              .getBundle("org.polarsys.capella.core.platform.sirius.ui.navigator")
-              .loadClass("org.polarsys.capella.core.platform.sirius.ui.navigator.viewer.CapellaNavigatorLabelProvider");
-          var provider = (org.eclipse.jface.viewers.ILabelProvider) type.getConstructor().newInstance();
-          var set = session.getTransactionalEditingDomain().getResourceSet();
-          boolean open = session.isOpen();
-          long before = set.getResources().stream().filter(resource -> "capella".equals(resource.getURI().fileExtension())).count();
-          try {
-            provider.getText(file);
-          } finally {
-            provider.dispose();
-          }
-          long after = set.getResources().stream().filter(resource -> "capella".equals(resource.getURI().fileExtension())).count();
-          System.err.println("CAPELLA_OPENING_AB result case=" + calls.incrementAndGet()
-              + " open=" + open + " before=" + before + " after=" + after
-              + " set=" + System.identityHashCode(set));
-        } catch (Exception e) {
-          e.printStackTrace(System.err);
-          System.err.println("CAPELLA_OPENING_AB ERROR navigator probe failed");
-        } finally {
-          finished.countDown();
-        }
-      });
-      try {
-        if (!finished.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
-          System.err.println("CAPELLA_OPENING_AB ERROR SWT callback timed out");
-        }
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        System.err.println("CAPELLA_OPENING_AB ERROR interrupted");
-      }
+    } catch (Exception e) {
+      System.err.println("CAPELLA_GEOMETRY_ERROR " + project.getName() + " " + phase + ": " + e);
     }
   }
 
-  private MigrationHelper() {''')
+  @Test
+  @Override
+  public void test() throws Exception {''')
 patch(source, text, 'org.polarsys.capella.test.migration.ju')

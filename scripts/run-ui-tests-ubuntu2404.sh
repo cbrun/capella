@@ -178,7 +178,6 @@ docker run --rm -t \
   -e LANG="en_US.UTF-8" \
   -e JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-}" \
   -e CAPELLA_DIAG_CONTEXT="${CAPELLA_DIAG_CONTEXT:-}" \
-  -e CAPELLA_AB_MODE="${CAPELLA_AB_MODE:-}" \
   -v "${REPO_ROOT}:/workspace/capella" \
   -w /workspace/capella \
   "${IMAGE_TAG}" \
