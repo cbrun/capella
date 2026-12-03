@@ -221,6 +221,8 @@ echo "== Install Capella test feature =="
   -profile DefaultProfile \
   -profileProperties org.eclipse.update.install.features=true
 
+python3 "${REPO_ROOT}/scripts/diagnostics/trace-resource-set.py" "${CAPELLA_HOME}" "${REPO_ROOT}"
+
 echo "== Start isolated Xvnc (Jenkins parity) =="
 XVNC_LOG="${RESULT_DIR}/xvnc.log"
 XVNC_ARGS=( ":${DISPLAY_NUM}" -geometry 1024x768 -depth 24 -ac -SecurityTypes none -noreset )
@@ -303,7 +305,11 @@ run_case() {
   fi
 
   set +e
-  timeout "${TIMEOUT_MIN}m" "${CAPELLA_BIN}" \
+  local launch_options="${JAVA_TOOL_OPTIONS:-}"
+  if [[ "${bucket}" == MigrationCommandLine && "${class_name}" == *MigrationTestSuite ]]; then
+    launch_options+=" -Dcapella.resource.trace=true"
+  fi
+  JAVA_TOOL_OPTIONS="${launch_options}" timeout "${TIMEOUT_MIN}m" "${CAPELLA_BIN}" \
     -nosplash \
     -consoleLog \
     -application "${app_id}" \
@@ -346,6 +352,10 @@ run_suite_set() {
   local bucket="$2"
   local plugin="$3"
   local class_name="$4"
+  if [[ "${CAPELLA_DIAG_CONTEXT:-}" == migration-only && "${bucket}" != Warmup &&
+        "${class_name}" != *MigrationTestSuite ]]; then
+    return
+  fi
   run_case "${mode}" "${bucket}" "${plugin}" "${class_name}"
 }
 
