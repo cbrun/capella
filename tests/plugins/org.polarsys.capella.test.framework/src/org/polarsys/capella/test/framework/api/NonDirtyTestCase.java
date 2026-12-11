@@ -26,7 +26,6 @@ import org.polarsys.capella.test.framework.helpers.GuiActions;
  * A test case that discard all changes to the test model at the end of test case.
  */
 public abstract class NonDirtyTestCase extends BasicTestCase {
-
   private Set<String> modelsWithModifiedUndoContexts = new HashSet<>();
 
   @Override
@@ -62,7 +61,13 @@ public abstract class NonDirtyTestCase extends BasicTestCase {
 
   protected void undoAllChanges() {
     for (String testModel : getRequiredTestModels()) {
-      Session session = getSession(testModel);
+      // Undo only changes in a live session. Loading a model during teardown can
+      // race with the close and change the session seen by the next test.
+      Session session = AbstractProvider.findRegisteredSessionForTestModel(testModel, this);
+      if (session == null || !session.isOpen()) {
+        continue;
+      }
+
       CommandStack commandStack = session.getTransactionalEditingDomain().getCommandStack();
       while (commandStack.canUndo()) {
         commandStack.undo();
