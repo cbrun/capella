@@ -61,13 +61,10 @@ public abstract class NonDirtyTestCase extends BasicTestCase {
 
   protected void undoAllChanges() {
     for (String testModel : getRequiredTestModels()) {
-      Session session = AbstractProvider.getExistingSessionForTestModel(testModel, this);
-      if (session == null) {
-        continue;
-      }
-      // Teardown must not reopen sessions just to undo changes. Cleanup may already be
-      // closing the model, and re-entering Sirius at that point races with shutdown.
-      if (!session.isOpen()) {
+      // Undo only changes in a live session. Loading a model during teardown can
+      // race with the close and change the session seen by the next test.
+      Session session = AbstractProvider.findRegisteredSessionForTestModel(testModel, this);
+      if (session == null || !session.isOpen()) {
         continue;
       }
 
