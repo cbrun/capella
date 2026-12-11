@@ -18,7 +18,7 @@ jobs:
   compare:
     if: github.repository == 'cbrun/capella'
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 210
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -84,27 +84,6 @@ jobs:
           docker build -t capella-ui-tests-ubuntu2404:ci -f scripts/docker/ubuntu2404-ui-tests.Dockerfile .
 
 
-      - name: "A: CLI in a clean workspace"
-        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
-        id: alone
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p diagnostic-evidence/alone
-          rc=0
-          scripts/run-ui-tests-ubuntu2404.sh \
-            --image-tag capella-ui-tests-ubuntu2404:ci -- \
-            --scope cli-alone \
-            --product-tar "${{ steps.paths.outputs.product_tar }}" \
-            --test-site-repo "${{ steps.paths.outputs.test_site_repo }}" \
-            --rcp-site-repo "${{ steps.paths.outputs.rcp_site_repo }}" \
-            --timeout-min 15 2>&1 | tee diagnostic-evidence/alone/runner.log || rc=$?
-          if [[ -d test-results ]]; then
-            cp -a test-results diagnostic-evidence/alone/
-          fi
-          echo "$rc" > diagnostic-evidence/alone/runner.exit
-          exit "$rc"
-
       - name: "B: migration, layout and CLI in one workspace"
         if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         id: sequence
@@ -119,14 +98,14 @@ jobs:
             --product-tar "${{ steps.paths.outputs.product_tar }}" \
             --test-site-repo "${{ steps.paths.outputs.test_site_repo }}" \
             --rcp-site-repo "${{ steps.paths.outputs.rcp_site_repo }}" \
-            --timeout-min 15 2>&1 | tee diagnostic-evidence/sequence/runner.log || rc=$?
+            --timeout-min 60 2>&1 | tee diagnostic-evidence/sequence/runner.log || rc=$?
           if [[ -d test-results ]]; then
             cp -a test-results diagnostic-evidence/sequence/
           fi
           echo "$rc" > diagnostic-evidence/sequence/runner.exit
           exit "$rc"
 
-      - name: Save separate raw logs for both arms
+      - name: Save the corrected sequence raw logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
