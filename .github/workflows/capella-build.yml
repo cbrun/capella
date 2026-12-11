@@ -1,299 +1,24 @@
-name: capella-build
+name: Compare Capella CLI workspace histories
 
 on:
   push:
     branches:
-      - '**'
-  pull_request:
-  workflow_dispatch:
-    inputs:
-      publish_release:
-        description: "Publish or update the rolling prerelease for this branch"
-        required: false
-        default: false
-        type: boolean
-      test_scope:
-        description: "Scope selector for UI validation"
-        required: false
-        default: full
-        type: choice
-        options:
-          - focused-failures
-          - full
+      - diagnostic/cli-workspace-93e4903
 
 permissions:
   contents: read
+  actions: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+  LANG: en_US.UTF-8
+  JAVA_TOOL_OPTIONS: -Dcapella.tests.docs.localLinksOnly=true
 
 jobs:
-  build:
+  compare:
+    if: github.repository == 'cbrun/capella'
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
-    defaults:
-      run:
-        working-directory: .
-
-    env:
-      MAVEN_OPTS: -Xmx2g
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-
-      - name: Set up Java 17 and 21 with Maven toolchains
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: |
-            17
-            21
-          mvn-toolchain-vendor: temurin
-          cache: maven
-
-      # Tycho 5.0.4 injects nested JAR paths that Maven 3.10 rejects.
-      # https://github.com/eclipse-tycho/tycho/issues/6399
-      - name: Install pinned Maven 3.9
-        shell: bash
-        env:
-          MAVEN_VERSION: '3.9.16'
-          MAVEN_SHA512: '831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6'
-        run: |
-          set -euo pipefail
-          archive="apache-maven-${MAVEN_VERSION}-bin.tar.gz"
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}/${archive}" \
-            --output "${RUNNER_TEMP}/${archive}" ||
-            curl --fail --silent --show-error --location --retry 3 \
-              "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/${archive}" \
-              --output "${RUNNER_TEMP}/${archive}"
-          printf '%s  %s\n' "$MAVEN_SHA512" "${RUNNER_TEMP}/${archive}" | sha512sum --check
-          tar -xzf "${RUNNER_TEMP}/${archive}" -C "$RUNNER_TEMP"
-          echo "${RUNNER_TEMP}/apache-maven-${MAVEN_VERSION}/bin" >> "$GITHUB_PATH"
-
-      - name: Show toolchain versions
-        run: |
-          java -version
-          mvn -version
-          echo "JAVA_HOME_17_X64=${JAVA_HOME_17_X64:-missing}"
-          echo "JAVA_HOME_21_X64=${JAVA_HOME_21_X64:-missing}"
-          test -f "$HOME/.m2/toolchains.xml"
-          sed -n '1,200p' "$HOME/.m2/toolchains.xml"
-
-      - name: Prime and sanitize known malformed Maven POMs
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          from urllib.request import urlopen
-
-          repo_root = Path.home() / ".m2" / "repository"
-          artifacts = {
-              "org/apache/commons/commons-parent/34/commons-parent-34.pom":
-                  "https://repo.maven.apache.org/maven2/org/apache/commons/commons-parent/34/commons-parent-34.pom",
-              "org/apache/commons/commons-parent/42/commons-parent-42.pom":
-                  "https://repo.maven.apache.org/maven2/org/apache/commons/commons-parent/42/commons-parent-42.pom",
-              "org/apache/commons/commons-parent/48/commons-parent-48.pom":
-                  "https://repo.maven.apache.org/maven2/org/apache/commons/commons-parent/48/commons-parent-48.pom",
-              "org/apache/commons/commons-parent/52/commons-parent-52.pom":
-                  "https://repo.maven.apache.org/maven2/org/apache/commons/commons-parent/52/commons-parent-52.pom",
-              "jakarta/activation/jakarta.activation-api/1.2.2/jakarta.activation-api-1.2.2.pom":
-                  "https://repo.maven.apache.org/maven2/jakarta/activation/jakarta.activation-api/1.2.2/jakarta.activation-api-1.2.2.pom",
-          }
-
-          bom = b"\xef\xbb\xbf"
-          sanitized = []
-
-          for relative_path, url in artifacts.items():
-              target = repo_root / relative_path
-              if not target.exists():
-                  target.parent.mkdir(parents=True, exist_ok=True)
-                  with urlopen(url) as response:
-                      target.write_bytes(response.read())
-
-              data = target.read_bytes()
-              if data.startswith(bom):
-                  target.write_bytes(data[len(bom):])
-                  sanitized.append(str(target))
-
-          if sanitized:
-              print("Removed UTF-8 BOM from:")
-              for path in sanitized:
-                  print(path)
-          else:
-              print("No malformed cached POM required sanitizing.")
-          PY
-
-      - name: Generate target platform (.target from .targetplatform)
-        run: mvn -B -V clean verify -f releng/plugins/org.polarsys.capella.targets/pom.xml
-
-      - name: Download and install Temurin JREs for Java 21 product packaging
-        shell: bash
-        run: |
-          chmod +x scripts/prepare-product-jres.sh
-          scripts/prepare-product-jres.sh --java-major 21 --clean
-
-      - name: Build and package (Tycho full reactor on Java 21, Java 21 product)
-        run: mvn -B -V clean verify -Pfull
-
-      - name: Verify packaged archives exist
-        shell: bash
-        run: |
-          set -euo pipefail
-          base="releng/plugins/org.polarsys.capella.rcp.product/target/products"
-          ls -lah "$base" || true
-
-          check_pattern() {
-            local pattern="$1"
-            if ! compgen -G "$pattern" > /dev/null; then
-              echo "Missing expected files for pattern: $pattern"
-              exit 1
-            fi
-            echo "Matched files for $pattern"
-            ls -1 $pattern
-          }
-
-          check_pattern "$base/capella-*linux*.tar.gz"
-          check_pattern "$base/capella-*macosx*.tar.gz"
-          check_pattern "$base/capella-*win32*.zip"
-
-      - name: Verify packaged Linux product runtime is Java 21
-        shell: bash
-        run: |
-          set -euo pipefail
-          base="releng/plugins/org.polarsys.capella.rcp.product/target/products"
-          product_tar="$(find "$base" -maxdepth 1 -type f -name 'capella-*linux-gtk-x86_64*.tar.gz' | head -n 1)"
-          test -n "$product_tar"
-          rm -rf runtime-check
-          mkdir -p runtime-check
-          tar -xzf "$product_tar" -C runtime-check
-          runtime-check/capella/jre/bin/java -version 2>&1 | tee runtime-check/product-java-version.txt
-          grep -q 'version "21\.' runtime-check/product-java-version.txt
-
-      - name: Upload Linux x86_64 packaged product
-        uses: actions/upload-artifact@v6
-        with:
-          name: capella-product-linux-x86_64
-          if-no-files-found: error
-          compression-level: 0
-          path: releng/plugins/org.polarsys.capella.rcp.product/target/products/capella-*linux-gtk-x86_64.tar.gz
-
-      - name: Upload packaged product archives
-        uses: actions/upload-artifact@v6
-        with:
-          name: capella-packaged-products
-          if-no-files-found: error
-          compression-level: 0
-          path: |
-            releng/plugins/org.polarsys.capella.rcp.product/target/products/capella-*linux-gtk-*.tar.gz
-            releng/plugins/org.polarsys.capella.rcp.product/target/products/capella-*macosx-cocoa-*.tar.gz
-            releng/plugins/org.polarsys.capella.rcp.product/target/products/capella-*win32-win32-x86_64.zip
-
-      - name: Upload product BOM
-        uses: actions/upload-artifact@v6
-        with:
-          name: capella-product-bom
-          if-no-files-found: error
-          path: releng/plugins/org.polarsys.capella.rcp.product/target/bom.json
-
-      - name: Upload p2 repositories
-        uses: actions/upload-artifact@v6
-        with:
-          name: capella-update-sites
-          if-no-files-found: error
-          path: |
-            releng/plugins/org.polarsys.capella.rcp.site/target/repository/**
-            releng/plugins/org.polarsys.capella.test.site/target/repository/**
-            releng/plugins/org.polarsys.capella.egf.site/target/repository/**
-
-      - name: Upload Capella full target/update-site definition
-        uses: actions/upload-artifact@v6
-        with:
-          name: capella-target-platform
-          if-no-files-found: error
-          path: releng/plugins/org.polarsys.capella.targets/full/*
-
-  publish-assets:
-    needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref_type == 'branch'
-    permissions:
-      contents: write
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-
-    steps:
-      - name: Download packaged product archives
-        uses: actions/download-artifact@v8
-        with:
-          name: capella-packaged-products
-          path: artifacts/capella-packaged-products
-
-      - name: Prepare canonical product archives for branch release
-        shell: bash
-        run: |
-          set -euo pipefail
-          base="artifacts/capella-packaged-products"
-          out="release-assets"
-          rm -rf "$out"
-          mkdir -p "$out"
-
-          cp "$(find "$base" -type f -name 'capella-*linux-gtk-x86_64.tar.gz' | head -n 1)" "$out/capella-linux-x86_64.tar.gz"
-          cp "$(find "$base" -type f -name 'capella-*linux-gtk-aarch64.tar.gz' | head -n 1)" "$out/capella-linux-aarch64.tar.gz"
-          cp "$(find "$base" -type f -name 'capella-*macosx-cocoa-x86_64.tar.gz' | head -n 1)" "$out/capella-macos-x86_64.tar.gz"
-          cp "$(find "$base" -type f -name 'capella-*macosx-cocoa-aarch64.tar.gz' | head -n 1)" "$out/capella-macos-aarch64.tar.gz"
-          cp "$(find "$base" -type f -name 'capella-*win32-win32-x86_64.zip' | head -n 1)" "$out/capella-windows-x86_64.zip"
-
-          ls -lah "$out"
-
-      - name: Compute rolling branch release tag
-        id: rolling-tag
-        shell: bash
-        run: |
-          set -euo pipefail
-          branch="${GITHUB_REF_NAME}"
-          safe_branch="$(echo "${branch}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^-+//; s/-+$//')"
-          if [[ -z "${safe_branch}" ]]; then
-            safe_branch="branch"
-          fi
-          tag="${safe_branch}-latest"
-          title="Capella CI latest (${branch})"
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "title=${title}" >> "$GITHUB_OUTPUT"
-
-      - name: Publish rolling branch release assets
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.rolling-tag.outputs.tag }}
-          name: ${{ steps.rolling-tag.outputs.title }}
-          prerelease: true
-          make_latest: false
-          generate_release_notes: false
-          fail_on_unmatched_files: true
-          body: |
-            Branch: `${{ github.ref_name }}`
-            Commit: `${{ github.sha }}`
-            Build: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          files: |
-            release-assets/capella-linux-x86_64.tar.gz
-            release-assets/capella-linux-aarch64.tar.gz
-            release-assets/capella-macos-x86_64.tar.gz
-            release-assets/capella-macos-aarch64.tar.gz
-            release-assets/capella-windows-x86_64.zip
-
-  ui-tests:
-    needs: build
-    permissions:
-      contents: read
-      checks: write
-    runs-on: ubuntu-24.04
-    timeout-minutes: 360
-    env:
-      LANG: en_US.UTF-8
-
+    timeout-minutes: 100
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -303,12 +28,16 @@ jobs:
       - name: Download Linux product artifact
         uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: 48732808575
           name: capella-product-linux-x86_64
           path: artifacts/capella-product-linux-x86_64
 
       - name: Download update-sites artifact
         uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: 48732808575
           name: capella-update-sites
           path: artifacts/capella-update-sites
 
@@ -344,141 +73,63 @@ jobs:
           PRODUCT_TAR="${{ steps.paths.outputs.product_tar }}"
           echo "Verifying archive: ${PRODUCT_TAR}"
           ls -lh "${PRODUCT_TAR}"
+          sha256sum "${PRODUCT_TAR}"
           tar -tzf "${PRODUCT_TAR}" >/dev/null
 
       - name: Build Ubuntu 24.04 UI parity image
+        id: image
         shell: bash
         run: |
           set -euo pipefail
           docker build -t capella-ui-tests-ubuntu2404:ci -f scripts/docker/ubuntu2404-ui-tests.Dockerfile .
 
-      - name: Run UI and non-UI suites in Ubuntu 24.04 Docker parity
+
+      - name: "A: CLI in a clean workspace"
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        id: alone
         shell: bash
-        env:
-          TEST_SCOPE: ${{ github.event_name == 'workflow_dispatch' && inputs.test_scope || 'full' }}
-          # External servers can throttle shared runners; keep bundled help checks mandatory.
-          JAVA_TOOL_OPTIONS: -Dcapella.tests.docs.localLinksOnly=true
         run: |
           set -euo pipefail
+          mkdir -p diagnostic-evidence/alone
+          rc=0
           scripts/run-ui-tests-ubuntu2404.sh \
-            --image-tag capella-ui-tests-ubuntu2404:ci \
-            -- \
-            --scope "${TEST_SCOPE}" \
+            --image-tag capella-ui-tests-ubuntu2404:ci -- \
+            --scope cli-alone \
             --product-tar "${{ steps.paths.outputs.product_tar }}" \
             --test-site-repo "${{ steps.paths.outputs.test_site_repo }}" \
             --rcp-site-repo "${{ steps.paths.outputs.rcp_site_repo }}" \
-            --timeout-min 60
+            --timeout-min 15 2>&1 | tee diagnostic-evidence/alone/runner.log || rc=$?
+          if [[ -d test-results ]]; then
+            cp -a test-results diagnostic-evidence/alone/
+          fi
+          echo "$rc" > diagnostic-evidence/alone/runner.exit
+          exit "$rc"
 
-      - name: Flatten nested JUnit XML for report
-        if: ${{ !cancelled() }}
+      - name: "B: migration, layout and CLI in one workspace"
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        id: sequence
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p test-results/flat
-          python3 - <<'PY'
-          from copy import deepcopy
-          from pathlib import Path
-          import xml.etree.ElementTree as ET
+          mkdir -p diagnostic-evidence/sequence
+          rc=0
+          scripts/run-ui-tests-ubuntu2404.sh \
+            --image-tag capella-ui-tests-ubuntu2404:ci -- \
+            --scope cli-after-migration-layout \
+            --product-tar "${{ steps.paths.outputs.product_tar }}" \
+            --test-site-repo "${{ steps.paths.outputs.test_site_repo }}" \
+            --rcp-site-repo "${{ steps.paths.outputs.rcp_site_repo }}" \
+            --timeout-min 15 2>&1 | tee diagnostic-evidence/sequence/runner.log || rc=$?
+          if [[ -d test-results ]]; then
+            cp -a test-results diagnostic-evidence/sequence/
+          fi
+          echo "$rc" > diagnostic-evidence/sequence/runner.exit
+          exit "$rc"
 
-          in_dir = Path("test-results")
-          out_dir = in_dir / "flat"
-          xml_files = sorted(
-            p for p in in_dir.rglob("*.xml") if p.is_file() and out_dir not in p.parents
-          )
-          if not xml_files:
-            raise SystemExit("No JUnit XML files found under test-results/")
-
-          def all_cases(node):
-            return list(node.findall(".//testcase"))
-
-          def direct_cases(node):
-            return [c for c in list(node) if c.tag == "testcase"]
-
-          def child_suites(node):
-            return [c for c in list(node) if c.tag == "testsuite"]
-
-          def flatten_suite(suite):
-            suites = []
-            cases = direct_cases(suite)
-            if cases:
-              suites.append((suite, cases))
-            for nested in child_suites(suite):
-              suites.extend(flatten_suite(nested))
-            return suites
-
-          in_case_count = 0
-          out_case_count = 0
-          out_suite_count = 0
-          empty_reports = []
-
-          for src in xml_files:
-            root = ET.parse(src).getroot()
-            if root.tag == "testsuites":
-              roots = [s for s in list(root) if s.tag == "testsuite"]
-            elif root.tag == "testsuite":
-              roots = [root]
-            else:
-              raise SystemExit(f"{src}: unsupported root tag <{root.tag}>")
-
-            cases_in_report = all_cases(root)
-            if not cases_in_report:
-              empty_reports.append(src.as_posix())
-            in_case_count += len(cases_in_report)
-            out_root = ET.Element("testsuites")
-            for suite in roots:
-              for original, cases in flatten_suite(suite):
-                attrs = dict(original.attrib)
-                attrs["tests"] = str(len(cases))
-                attrs["failures"] = str(sum(1 for c in cases if c.find("failure") is not None))
-                attrs["errors"] = str(sum(1 for c in cases if c.find("error") is not None))
-                attrs["skipped"] = str(sum(1 for c in cases if c.find("skipped") is not None))
-                if "time" not in attrs:
-                  attrs["time"] = str(sum(float(c.attrib.get("time", "0") or "0") for c in cases))
-
-                out_suite = ET.SubElement(out_root, "testsuite", attrs)
-                for c in cases:
-                  out_suite.append(deepcopy(c))
-                out_case_count += len(cases)
-                out_suite_count += 1
-
-            out_path = out_dir / src.name
-            out_tree = ET.ElementTree(out_root)
-            ET.indent(out_tree, space="  ")
-            out_tree.write(out_path, encoding="utf-8", xml_declaration=True)
-
-          if empty_reports:
-            raise SystemExit("JUnit reports with no test cases: " + ", ".join(empty_reports))
-
-          if in_case_count != out_case_count:
-            raise SystemExit(
-              f"Flattening mismatch: in={in_case_count}, out={out_case_count}"
-            )
-
-          print(
-            f"Flattened {len(xml_files)} files into {out_suite_count} flat suites "
-            f"with {out_case_count} testcases."
-          )
-          PY
-
-      - name: Publish UI test report
-        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        uses: dorny/test-reporter@v3
+      - name: Save separate raw logs for both arms
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
         with:
-          name: Capella UI tests
-          path: test-results/flat/*.xml
-          reporter: java-junit
-          only-summary: "false"
-          use-actions-summary: "true"
-          fail-on-error: "true"
-          fail-on-empty: "true"
-
-      - name: Upload UI test logs
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: capella-ui-test-logs
+          name: capella-cli-workspace-comparison
+          path: diagnostic-evidence/
           if-no-files-found: warn
-          include-hidden-files: true
-          path: |
-            test-results/**
-            test-workspaces/**/.metadata/.log

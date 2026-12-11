@@ -28,7 +28,7 @@ to match the GitHub Actions workflow behavior.
 Options:
   --display <N>           X display number (default: 29)
   --watch                 Open local VNC viewer on the isolated display
-  --scope <name>          Suite scope: full | focused-failures (default: full)
+  --scope <name>          Suite scope: full | focused-failures | cli-alone | cli-after-migration-layout (default: full)
   --timeout-min <N>       Per-suite timeout in minutes (default: 60)
   --product-tar <path>    Override Linux product tarball path
   --test-site-repo <path> Override test update-site repository path
@@ -127,11 +127,11 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "${SCOPE}" in
-  full|focused-failures)
+  full|focused-failures|cli-alone|cli-after-migration-layout)
     ;;
   *)
     echo "Unsupported --scope value: ${SCOPE}"
-    echo "Expected one of: full, focused-failures"
+    echo "Expected one of: full, focused-failures, cli-alone, cli-after-migration-layout"
     exit 2
     ;;
 esac
@@ -350,7 +350,13 @@ run_suite_set() {
 }
 
 run_suite_set ui Warmup org.polarsys.capella.test.platform.ju org.polarsys.capella.test.platform.ju.testcases.CapellaPlatformVersionNotNull
-if [[ "${SCOPE}" == "focused-failures" ]]; then
+if [[ "${SCOPE}" == "cli-alone" ]]; then
+  run_suite_set ui MigrationCommandLine org.polarsys.capella.test.suites.ju org.polarsys.capella.test.commandline.ju.testsuites.CommandLineTestSuite
+elif [[ "${SCOPE}" == "cli-after-migration-layout" ]]; then
+  run_suite_set ui MigrationCommandLine org.polarsys.capella.test.suites.ju org.polarsys.capella.test.migration.ju.testsuites.main.MigrationTestSuite
+  run_suite_set ui MigrationCommandLine org.polarsys.capella.test.suites.ju org.polarsys.capella.test.diagram.layout.ju.testsuites.LayoutTestSuite
+  run_suite_set ui MigrationCommandLine org.polarsys.capella.test.suites.ju org.polarsys.capella.test.commandline.ju.testsuites.CommandLineTestSuite
+elif [[ "${SCOPE}" == "focused-failures" ]]; then
   run_suite_set ui FocusedFailures org.polarsys.capella.test.platform.ju org.polarsys.capella.test.platform.ju.testcases.InvalidPreferencesInitializer
   run_suite_set ui FocusedFailures org.polarsys.capella.test.suites.ju org.polarsys.capella.test.migration.ju.testcases.basic.SysmodelMigrationLayout
   run_suite_set ui FocusedFailures org.polarsys.capella.test.suites.ju org.polarsys.capella.test.navigator.ju.DefaultLayout
