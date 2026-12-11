@@ -177,7 +177,8 @@ public class CapellaNavigatorLabelProvider extends MDEAdapterFactoryLabelProvide
       if (object instanceof IFile) {
         if (CapellaResourceHelper.isAirdResource((IFile) object, true)) {
           Session session = SessionHelper.getSession(((IFile) object));
-          if ((session != null) && (session.getStatus() == SessionStatus.DIRTY)) {
+          // A session is registered before it is opened. Querying its status can load model resources.
+          if (session != null && session.isOpen() && session.getStatus() == SessionStatus.DIRTY) {
             text = "*" + text; //$NON-NLS-1$
           }
         }
