@@ -133,9 +133,10 @@ jobs:
           git -C .ci-sirius apply --check --whitespace=error "$GITHUB_WORKSPACE/releng/ci/sirius-7.5.1-session-traversal.patch"
           git -C .ci-sirius apply --whitespace=error "$GITHUB_WORKSPACE/releng/ci/sirius-7.5.1-session-traversal.patch"
           cd .ci-sirius
-          xvfb-run -a mvn -B -V -f packaging/org.eclipse.sirius.parent/pom.xml \
-            -Pheadless,full,junit -Dplatform-version-name=2025-09 -Dtests.ignoreFailures=false \
-            -Dtests.junit.include=org/eclipse/sirius/tests/unit/diagram/session/SessionTest.java clean verify
+          # Let other JUnit bundles keep their own suite includes.
+          TEST_CLASS_NAME=org.eclipse.sirius.tests.unit.diagram.session.SessionTest \
+            xvfb-run -a mvn -B -V -f packaging/org.eclipse.sirius.parent/pom.xml \
+            -Pheadless,full,junit -Dplatform-version-name=2025-09 -Dtests.ignoreFailures=false clean verify
           python3 - <<'PYTHON'
           from pathlib import Path
           from xml.etree import ElementTree
