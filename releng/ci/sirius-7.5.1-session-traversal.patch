@@ -1,0 +1,187 @@
+diff --git a/plugins/org.eclipse.sirius.tests.junit/src/org/eclipse/sirius/tests/unit/diagram/session/SessionTest.java b/plugins/org.eclipse.sirius.tests.junit/src/org/eclipse/sirius/tests/unit/diagram/session/SessionTest.java
+index c1d96e8e..d8672ebb 100644
+--- a/plugins/org.eclipse.sirius.tests.junit/src/org/eclipse/sirius/tests/unit/diagram/session/SessionTest.java
++++ b/plugins/org.eclipse.sirius.tests.junit/src/org/eclipse/sirius/tests/unit/diagram/session/SessionTest.java
+@@ -13,11 +13,14 @@
+ package org.eclipse.sirius.tests.unit.diagram.session;
+ 
+ import java.util.ArrayList;
++import java.util.Collection;
+ import java.util.Collections;
+ import java.util.HashMap;
++import java.util.Iterator;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.Map.Entry;
++import java.util.Spliterator;
+ 
+ import org.eclipse.core.commands.operations.OperationHistoryFactory;
+ import org.eclipse.core.runtime.NullProgressMonitor;
+@@ -70,6 +73,33 @@ public class SessionTest extends SiriusDiagramTestCase {
+         sessionResourceURI = URI.createPlatformResourceURI("/" + TEMPORARY_PROJECT_NAME + "/" + SESSION_MODEL_FILENAME, true);
+     }
+ 
++    /**
++     * A session closing while the navigator traverses the registry must not invalidate that traversal.
++     */
++    public void testActiveSessionTraversalSurvivesClose() {
++        NullProgressMonitor monitor = new NullProgressMonitor();
++        session = SessionManager.INSTANCE.getSession(sessionResourceURI, monitor);
++        session.open(monitor);
++
++        Collection<Session> activeSessions = SessionManager.INSTANCE.getSessions();
++        assertTrue(activeSessions.contains(session));
++        List<Session> beforeClose = new ArrayList<>(activeSessions);
++        Iterator<Session> iterator = activeSessions.iterator();
++        Spliterator<Session> spliterator = activeSessions.spliterator();
++        assertEquals(beforeClose.size(), spliterator.estimateSize());
++
++        Session closingSession = session;
++        closeSession(closingSession);
++
++        assertFalse("The collection still reports current membership", activeSessions.contains(closingSession));
++        List<Session> iteratedSessions = new ArrayList<>();
++        iterator.forEachRemaining(iteratedSessions::add);
++        assertEquals(beforeClose, iteratedSessions);
++        List<Session> streamedSessions = new ArrayList<>();
++        spliterator.forEachRemaining(streamedSessions::add);
++        assertEquals(beforeClose, streamedSessions);
++    }
++
+     /**
+      * Check that multiple session creation and session close works.
+      * 
+diff --git a/plugins/org.eclipse.sirius/src/org/eclipse/sirius/business/internal/session/SessionManagerImpl.java b/plugins/org.eclipse.sirius/src/org/eclipse/sirius/business/internal/session/SessionManagerImpl.java
+index 9fed9107..8d27c654 100644
+--- a/plugins/org.eclipse.sirius/src/org/eclipse/sirius/business/internal/session/SessionManagerImpl.java
++++ b/plugins/org.eclipse.sirius/src/org/eclipse/sirius/business/internal/session/SessionManagerImpl.java
+@@ -13,6 +13,7 @@
+ package org.eclipse.sirius.business.internal.session;
+ 
+ import java.text.MessageFormat;
++import java.util.AbstractCollection;
+ import java.util.ArrayList;
+ import java.util.Collection;
+ import java.util.Collections;
+@@ -20,9 +21,11 @@ import java.util.HashMap;
+ import java.util.HashSet;
+ import java.util.Iterator;
+ import java.util.LinkedHashSet;
++import java.util.List;
+ import java.util.Map;
+ import java.util.Optional;
+ import java.util.Set;
++import java.util.Spliterator;
+ 
+ import org.eclipse.core.commands.operations.OperationHistoryFactory;
+ import org.eclipse.core.resources.IMarker;
+@@ -85,7 +88,30 @@ public class SessionManagerImpl extends SessionManagerEObjectImpl implements Ses
+ 
+     private Set<Viewpoint> selectedViewpoints = new HashSet<Viewpoint>();
+ 
+-    private final Map<Session, SessionListener> sessionsToListeners = new HashMap<>();
++    private final Map<Session, SessionListener> sessionsToListeners = Collections.synchronizedMap(new HashMap<>());
++
++    // Keep membership live, but never let a traversal observe changes to the backing map.
++    private final Collection<Session> activeSessions = Collections.unmodifiableCollection(new AbstractCollection<Session>() {
++        @Override
++        public Iterator<Session> iterator() {
++            return snapshotSessions().iterator();
++        }
++
++        @Override
++        public Spliterator<Session> spliterator() {
++            return snapshotSessions().spliterator();
++        }
++
++        @Override
++        public int size() {
++            return sessionsToListeners.size();
++        }
++
++        @Override
++        public boolean contains(Object session) {
++            return sessionsToListeners.containsKey(session);
++        }
++    });
+ 
+     private SiriusOperationHistoryListener siriusOperationHistoryListener = new SiriusOperationHistoryListener();
+ 
+@@ -105,11 +131,13 @@ public class SessionManagerImpl extends SessionManagerEObjectImpl implements Ses
+ 
+     @Override
+     public Collection<Session> getSessions() {
+-        return Collections.unmodifiableCollection(doGetSessions());
++        return activeSessions;
+     }
+ 
+-    private Collection<? extends Session> doGetSessions() {
+-        return sessionsToListeners.keySet();
++    private List<Session> snapshotSessions() {
++        synchronized (sessionsToListeners) {
++            return new ArrayList<>(sessionsToListeners.keySet());
++        }
+     }
+ 
+     @Override
+@@ -120,7 +148,7 @@ public class SessionManagerImpl extends SessionManagerEObjectImpl implements Ses
+     @Override
+     public void add(final Session newSession) {
+         Assert.isNotNull(newSession, Messages.SessionManagerImpl_cantAddNullSessionErrorMsg);
+-        if (!doGetSessions().contains(newSession)) {
++        if (!activeSessions.contains(newSession)) {
+             if (newSession instanceof DAnalysisSessionEObject) {
+                 getOwnedSessions().add((DAnalysisSessionEObject) newSession);
+             }
+@@ -163,7 +191,7 @@ public class SessionManagerImpl extends SessionManagerEObjectImpl implements Ses
+ 
+     @Override
+     public void remove(final Session removedSession) {
+-        if (doGetSessions().contains(removedSession)) {
++        if (activeSessions.contains(removedSession)) {
+             getOwnedSessions().remove(removedSession);
+             final SessionListener sessListener = sessionsToListeners.get(removedSession);
+             if (sessListener != null) {
+@@ -246,7 +274,7 @@ public class SessionManagerImpl extends SessionManagerEObjectImpl implements Ses
+             found = attachment.get().getSession();
+         }
+         if (found == null) {
+-            for (Iterator<? extends Session> sessionsIter = doGetSessions().iterator(); sessionsIter.hasNext() && found == null; /* */) {
++            for (Iterator<? extends Session> sessionsIter = activeSessions.iterator(); sessionsIter.hasNext() && found == null; /* */) {
+                 Session sess = sessionsIter.next();
+                 Collection<Resource> semanticResources = new ArrayList<Resource>(sess.getSemanticResources());
+                 if (semanticResources.contains(semanticResource)) {
+@@ -299,21 +327,21 @@ public class SessionManagerImpl extends SessionManagerEObjectImpl implements Ses
+ 
+     @Override
+     public void notifyRepresentationCreated(final Session session) {
+-        if (doGetSessions().contains(session)) {
++        if (activeSessions.contains(session)) {
+             notifyUpdatedSession(session, SessionListener.REPRESENTATION_CHANGE);
+         }
+     }
+ 
+     @Override
+     public void notifyRepresentationDeleted(final Session session) {
+-        if (doGetSessions().contains(session)) {
++        if (activeSessions.contains(session)) {
+             notifyUpdatedSession(session, SessionListener.REPRESENTATION_CHANGE);
+         }
+     }
+ 
+     @Override
+     public void notifyRepresentationRenamed(Session session) {
+-        if (doGetSessions().contains(session)) {
++        if (activeSessions.contains(session)) {
+             notifyUpdatedSession(session, SessionListener.REPRESENTATION_CHANGE);
+         }
+     }
+@@ -352,7 +380,7 @@ public class SessionManagerImpl extends SessionManagerEObjectImpl implements Ses
+      */
+     private Set<Viewpoint> collectSelectedViewpoints() {
+         final Set<Viewpoint> result = new HashSet<Viewpoint>();
+-        for (final Session session : this.doGetSessions()) {
++        for (final Session session : activeSessions) {
+             result.addAll(session.getSelectedViewpoints(false));
+         }
+         return result;
