@@ -164,21 +164,53 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PYTHON'
+          from collections import defaultdict
+          import lzma
           from pathlib import Path
           from xml.etree import ElementTree
+          from zipfile import ZipFile
 
           target_root = Path("releng/plugins/org.polarsys.capella.targets/full")
           repository = Path(".ci-sirius/packaging/org.eclipse.sirius.update/target/repository").resolve()
           if not any((repository / "plugins").glob("org.eclipse.sirius_*.jar")):
               raise SystemExit(f"No rebuilt Sirius runtime bundle in {repository}")
+
+          if (repository / "content.jar").is_file():
+              with ZipFile(repository / "content.jar") as archive:
+                  metadata = archive.read("content.xml")
+          elif (repository / "content.xml.xz").is_file():
+              metadata = lzma.decompress((repository / "content.xml.xz").read_bytes())
+          else:
+              metadata = (repository / "content.xml").read_bytes()
+
+          versions = defaultdict(set)
+          for unit in ElementTree.fromstring(metadata).findall("./units/unit"):
+              versions[unit.attrib["id"]].add(unit.attrib["version"])
+
           release = "https://download.eclipse.org/sirius/updates/releases/7.5.1/2025-09"
           updated = []
           for path in target_root.glob("*.target"):
               tree = ElementTree.parse(path)
-              repositories = [r for r in tree.iter("repository") if r.get("location", "").rstrip("/") == release]
-              if repositories:
-                  for entry in repositories:
-                      entry.set("location", repository.as_uri() + "/")
+              locations = [loc for loc in tree.iter("location")
+                           if any(rep.get("location", "").rstrip("/") == release for rep in loc.findall("repository"))]
+              for location in locations:
+                  for unit in location.findall("unit"):
+                      identifier = unit.attrib["id"]
+                      original_version = unit.attrib["version"]
+                      candidates = versions[identifier]
+                      if original_version in candidates:
+                          continue
+                      # Rebuilding Sirius changes the qualifier, never the requested version triple.
+                      triple = original_version.split(".")[:3]
+                      matching = sorted(v for v in candidates if v.split(".")[:3] == triple)
+                      if not identifier.startswith("org.eclipse.sirius.") or len(matching) != 1:
+                          raise SystemExit(f"Cannot map {identifier}/{original_version} uniquely: {sorted(candidates)}")
+                      unit.set("version", matching[0])
+                      print(f"{identifier}: {original_version} -> {matching[0]}")
+                  for rep in location.findall("repository"):
+                      if rep.get("location", "").rstrip("/") == release:
+                          rep.set("location", repository.as_uri() + "/")
+              if locations:
                   tree.write(path, encoding="utf-8", xml_declaration=True)
                   updated.append(path)
           if not updated:
