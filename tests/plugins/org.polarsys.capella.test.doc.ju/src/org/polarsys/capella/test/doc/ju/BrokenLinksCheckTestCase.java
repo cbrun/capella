@@ -107,11 +107,17 @@ public class BrokenLinksCheckTestCase extends BasicTestCase {
       }
     }
 
+    boolean localLinksOnly = Boolean.getBoolean("capella.tests.docs.localLinksOnly");
     Collection<String> urls = linkNodes.stream().map(x -> adaptToURL(x)).distinct().collect(Collectors.toList());
     for (String linkText : urls) {
       linkText = toValidURL(linkText);
       URL url = new URL(rootUrl, linkText);
       if (isFakeUrl(url)) {
+        continue;
+      }
+
+      if (localLinksOnly && !(rootUrl.getProtocol().equals(url.getProtocol())
+          && rootUrl.getHost().equalsIgnoreCase(url.getHost()) && rootUrl.getPort() == url.getPort())) {
         continue;
       }
 
