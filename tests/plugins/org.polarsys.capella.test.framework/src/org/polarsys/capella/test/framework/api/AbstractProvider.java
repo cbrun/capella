@@ -191,13 +191,28 @@ public abstract class AbstractProvider implements IModelProvider {
   }
 
   /**
-   * @return the session of the test model that corresponds to the given identifiers but don't try to open it.
+   * Returns or loads the session of the test model without opening that session.
    */
   public static Session getExistingSessionForTestModel(String relativeModelPath, BasicTestArtefact artefact) {
     IProject project = getEclipseProjectForTestModel(relativeModelPath, artefact);
-    IFile airdFile = new IFileRequestor().search(project, CapellaResourceHelper.AIRD_FILE_EXTENSION).get(0);
-    Session session = SessionManager.INSTANCE.getSession(EcoreUtil2.getURI(airdFile), new NullProgressMonitor());
-    return session;
+    IFile airdFile = findAirdFiles(project).get(0);
+    return SessionManager.INSTANCE.getSession(EcoreUtil2.getURI(airdFile), new NullProgressMonitor());
+  }
+
+  static Session findRegisteredSessionForTestModel(String relativeModelPath, BasicTestArtefact artefact) {
+    IProject project = getTestProjectHandle(relativeModelPath, artefact);
+    if (!project.isAccessible()) {
+      return null;
+    }
+    List<IFile> airdFiles = findAirdFiles(project);
+    if (airdFiles.isEmpty()) {
+      return null;
+    }
+    return SessionManager.INSTANCE.getExistingSession(EcoreUtil2.getURI(airdFiles.get(0)));
+  }
+
+  private static List<IFile> findAirdFiles(IProject project) {
+    return new IFileRequestor().search(project, CapellaResourceHelper.AIRD_FILE_EXTENSION);
   }
 
   protected static void normalizeEclipseProjectForTest(IProject project) {
@@ -216,15 +231,19 @@ public abstract class AbstractProvider implements IModelProvider {
    *         Notice that the test model should have been required previously (@see method requireTestModel)
    */
   public static IProject getEclipseProjectForTestModel(String relativeModelPath, BasicTestArtefact artefact) {
+    IProject project = getTestProjectHandle(relativeModelPath, artefact);
+    normalizeEclipseProjectForTest(project);
+    return project;
+  }
+
+  private static IProject getTestProjectHandle(String relativeModelPath, BasicTestArtefact artefact) {
     File sourceFolder = artefact.getFolderInTestModelRepository(relativeModelPath);
     String modelIdentifier = sourceFolder.toString();
     if (!modelIdentifier2Owner.keySet().contains(modelIdentifier)/*hasModelIdentifier2Owner(modelIdentifier)*/) {
       throw new IllegalArgumentException("No model has been loaded for identifier '" + relativeModelPath + "'");
     }
     String projectName = getModelIdentifier2ProjectNameInWorkspace(modelIdentifier);
-    IProject project = IResourceHelpers.getEclipseProjectInWorkspace(projectName);
-    normalizeEclipseProjectForTest(project);
-    return project;
+    return IResourceHelpers.getEclipseProjectInWorkspace(projectName);
   }
 
   public static String getModelIdentifier2ProjectNameInWorkspace(String modelIdentifier) {
